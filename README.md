@@ -66,6 +66,84 @@ Database table fields must adhere to the following rules:
    - Upload application to your Bitrix24 portal
    - The application will automatically register MySQL and PostgreSQL connectors
 
+### Local Bitrix24 Test Via CloudPub
+
+If you want to install the connector on a real Bitrix24 portal from your local machine, use the built-in CloudPub flow:
+
+1. Copy `.env.example` to `.env`
+2. Put your CloudPub token into `CLOUDPUB_TOKEN`
+3. Run:
+   ```bash
+   make dev-init
+   ```
+4. The script will:
+   - start `app` and `cloudpub`
+   - read the external HTTPS URL from CloudPub logs
+   - write that URL into `APP_DOMAIN`
+   - restart `app` with the updated domain
+
+Then register a Bitrix24 local server application with:
+- **Handler path**: `https://your-cloudpub-domain/`
+- **Initial installation path**: `https://your-cloudpub-domain/install.php`
+- **Scope**: `biconnector`
+
+To inspect the tunnel:
+```bash
+make logs-cloudpub
+```
+
+### Local Demo MySQL Database
+
+If you want a ready-to-use database for connector testing, start the bundled demo MySQL service:
+
+```bash
+make start-demo-db
+```
+
+Or start the whole demo stack:
+
+```bash
+make start-demo-stack
+```
+
+The demo database is available as:
+- Docker host for the connector: `mysql-test`
+- Local port for manual inspection: `localhost:3307`
+
+Default demo credentials:
+
+```env
+TEST_MYSQL_DATABASE=test_db
+TEST_MYSQL_USER=test_user
+TEST_MYSQL_PASSWORD=test_pass
+```
+
+Seeded table:
+- `users`
+
+### Local Demo PostgreSQL Database
+
+If you want a ready-to-use PostgreSQL database for connector testing, start the bundled demo PostgreSQL service:
+
+```bash
+make start-demo-postgres
+```
+
+The demo PostgreSQL database is available as:
+- Docker host for the connector: `postgres-test`
+- Local port for manual inspection: `localhost:5433`
+
+Default demo credentials:
+
+```env
+TEST_POSTGRES_DATABASE=test_db
+TEST_POSTGRES_USER=test_user
+TEST_POSTGRES_PASSWORD=test_pass
+```
+
+Seeded table:
+- `offices`
+
 ## Configuration
 
 ### Environment Variables
@@ -74,6 +152,15 @@ Configure the application through the `.env` file:
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `APP_DOMAIN` | Public domain where application is hosted | Required |
+| `CLOUDPUB_TOKEN` | CloudPub API token for local public HTTPS tunnel | Optional |
+| `CLOUDPUB_IMAGE` | CloudPub Docker image (`latest` or `latest-arm64`) | `cloudpub/cloudpub:latest` |
+| `TEST_MYSQL_DATABASE` | Demo MySQL database name | `test_db` |
+| `TEST_MYSQL_USER` | Demo MySQL user | `test_user` |
+| `TEST_MYSQL_PASSWORD` | Demo MySQL password | `test_pass` |
+| `TEST_MYSQL_ROOT_PASSWORD` | Demo MySQL root password | `root_pass` |
+| `TEST_POSTGRES_DATABASE` | Demo PostgreSQL database name | `test_db` |
+| `TEST_POSTGRES_USER` | Demo PostgreSQL user | `test_user` |
+| `TEST_POSTGRES_PASSWORD` | Demo PostgreSQL password | `test_pass` |
 | `APP_ENV` | Environment (development/production) | `development` |
 | `LOG_LEVEL` | Logging level (DEBUG, INFO, WARNING, ERROR) | `DEBUG` |
 | `LOG_PATH` | Directory for log files | `/var/log` |
@@ -93,8 +180,13 @@ Required for REST API integration:
 ### Using Makefile Commands
 ```bash
 # Build and run
+make dev-init       # Start local app + CloudPub and update APP_DOMAIN
 make build          # Build Docker image
 make start          # Start application
+make start-cloudpub # Start application with CloudPub profile
+make start-demo-db  # Start demo MySQL database only
+make start-demo-postgres # Start demo PostgreSQL database only
+make start-demo-stack # Start app + demo MySQL + CloudPub
 make restart        # Restart with rebuild
 make stop           # Stop application
 
@@ -106,6 +198,9 @@ make pipeline       # Run full CI pipeline
 
 # Utilities
 make logs           # View application logs
+make logs-cloudpub  # View CloudPub logs
+make logs-mysql-test # View demo MySQL logs
+make logs-postgres-test # View demo PostgreSQL logs
 make shell          # Access container shell
 make clean          # Clean up containers and volumes
 ```
@@ -129,10 +224,25 @@ composer cs-fix        # Fix code style
 
 The application provides four main endpoints that are called by Bitrix24:
 
+Requests can be sent either as:
+- `application/json` body
+- regular form-encoded POST fields
+
 ### Connection Check (`/?action=check`)
 **Purpose**: Validates database connection and authenticates user
 **Called**: When creating/editing connections, creating datasets
 **Request**: POST with connection parameters
+```json
+{
+  "connection": {
+    "host": "database_host",
+    "port": "3306",
+    "database": "database_name",
+    "username": "db_user",
+    "password": "db_password"
+  }
+}
+```
 **Response**: HTTP 200 with connection status
 
 ### Table List (`/?action=table_list`)
@@ -166,7 +276,7 @@ The application provides four main endpoints that are called by Bitrix24:
 **Request**:
 ```json
 {
-  "name": "table_name",
+  "table": "table_name",
   "connection": {
     "host": "database_host",
     "database": "database_name",

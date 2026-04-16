@@ -23,6 +23,71 @@ services:
       - biconnector
       - shared_db_network
 
+  cloudpub:
+    profiles:
+      - cloudpub
+    container_name: cloudpubFront
+    image: ${CLOUDPUB_IMAGE:-cloudpub/cloudpub:latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TOKEN: ${CLOUDPUB_TOKEN}
+      HTTP: app:80
+    command: run
+    depends_on:
+      - app
+    volumes:
+      - cloudpub-config:/home/cloudpub
+    networks:
+      - biconnector
+
+  mysql-test:
+    profiles:
+      - demo-db
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${TEST_MYSQL_DATABASE:-test_db}
+      MYSQL_USER: ${TEST_MYSQL_USER:-test_user}
+      MYSQL_PASSWORD: ${TEST_MYSQL_PASSWORD:-test_pass}
+      MYSQL_ROOT_PASSWORD: ${TEST_MYSQL_ROOT_PASSWORD:-root_pass}
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-test-data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - biconnector
+
+  postgres-test:
+    profiles:
+      - demo-db
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${TEST_POSTGRES_DATABASE:-test_db}
+      POSTGRES_USER: ${TEST_POSTGRES_USER:-test_user}
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-test_pass}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-test-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    networks:
+      - biconnector
+
   # Service for running tests
   test:
     build:
@@ -86,3 +151,8 @@ networks:
     driver: bridge
   shared_db_network:
     external: true
+
+volumes:
+  cloudpub-config:
+  mysql-test-data:
+  postgres-test-data:

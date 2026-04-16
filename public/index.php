@@ -12,6 +12,19 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
 // Start processing request
 $request = Request::createFromGlobals();
 $input = $request->request->all() ?: [];
+$contentType = (string)$request->headers->get('Content-Type', '');
+$rawContent = trim((string)$request->getContent());
+
+if ($rawContent !== '') {
+    $decodedInput = json_decode($rawContent, true);
+
+    if (json_last_error() === JSON_ERROR_NONE && is_array($decodedInput)) {
+        $input = array_replace_recursive($input, $decodedInput);
+    } elseif (str_contains($contentType, 'application/json')) {
+        throw new \InvalidArgumentException('Invalid JSON request body');
+    }
+}
+
 $action = $request->query->get('action', '');
 $connectionType = $request->query->get('connection_type', '');
 
@@ -21,6 +34,7 @@ Application::getLog()->debug('index.init', [
     'input' => $input,
     'action' => $action,
     'connectionType' => $connectionType,
+    'contentType' => $contentType,
     'method' => $request->getMethod(),
     'uri' => $request->getRequestUri()
 ]);

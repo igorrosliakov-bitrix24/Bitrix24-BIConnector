@@ -179,7 +179,7 @@ class BiConnector
         }
 
         try {
-            $cacheKey = 'table_desc_' . md5(
+            $cacheKey = 'table_desc_v2_' . md5(
                 json_encode($this->connectionParams) . $this->connectionType . $tableName
             );
             $cacheItem = $this->cache->getItem($cacheKey);
@@ -495,9 +495,10 @@ class BiConnector
                     'type' => $this->mapMySQLTypeToBitrix($row['Type'])
                 ];
             } else { // PostgreSQL
+                $fieldName = strtoupper((string)$row['column_name']);
                 $fields[] = [
-                    'code' => $row['column_name'],
-                    'name' => $row['column_name'],
+                    'code' => $fieldName,
+                    'name' => $fieldName,
                     'type' => $this->mapPostgreSQLTypeToBitrix($row['data_type'])
                 ];
             }

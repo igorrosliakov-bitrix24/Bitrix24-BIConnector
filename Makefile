@@ -1,7 +1,7 @@
 # Makefile for Bitrix24 BI Connector Extension
 # Docker Compose based project management
 
-.PHONY: help build start stop restart logs status clean test lint fix-code pipeline install update shell config prune
+.PHONY: help build start stop restart logs logs-cloudpub logs-mysql-test logs-postgres-test status clean test lint fix-code pipeline install update shell config prune dev-init start-cloudpub start-demo-db start-demo-postgres start-demo-stack
 
 # Default target
 .DEFAULT_GOAL := help
@@ -17,6 +17,10 @@ NC := \033[0m # No Color
 
 ## 🚀 Build and Run Commands
 
+dev-init: ## Start local app and CloudPub, then write external URL to APP_DOMAIN
+	@echo "$(GREEN)🚀 Initializing local Bitrix24 test environment...$(NC)"
+	@bash ./scripts/dev-init.sh
+
 build: ## Build Docker image
 	@echo "$(YELLOW)🔨 Building Docker image...$(NC)"
 	docker-compose build
@@ -28,6 +32,30 @@ start: ## Start application in development mode
 	docker-compose up -d
 	@echo "$(GREEN)✅ Application started at http://localhost:8080$(NC)"
 	@echo "$(GREEN)🌐 Container is connected to shared_db_network$(NC)"
+
+start-cloudpub: ## Start application together with CloudPub tunnel
+	@echo "$(GREEN)🚀 Starting application with CloudPub...$(NC)"
+	@echo "$(BLUE)📡 Ensuring shared_db_network exists...$(NC)"
+	@docker network inspect shared_db_network >/dev/null 2>&1 || docker network create shared_db_network
+	COMPOSE_PROFILES=cloudpub docker-compose up -d app cloudpub
+	@echo "$(GREEN)✅ Application and CloudPub started$(NC)"
+
+start-demo-db: ## Start local demo MySQL database for connector testing
+	@echo "$(GREEN)🚀 Starting demo MySQL database...$(NC)"
+	COMPOSE_PROFILES=demo-db docker-compose up -d mysql-test
+	@echo "$(GREEN)✅ Demo MySQL started on localhost:3307 and host mysql-test inside Docker$(NC)"
+
+start-demo-postgres: ## Start local demo PostgreSQL database for connector testing
+	@echo "$(GREEN)🚀 Starting demo PostgreSQL database...$(NC)"
+	COMPOSE_PROFILES=demo-db docker-compose up -d postgres-test
+	@echo "$(GREEN)✅ Demo PostgreSQL started on localhost:5433 and host postgres-test inside Docker$(NC)"
+
+start-demo-stack: ## Start application, demo MySQL/PostgreSQL databases, and CloudPub tunnel
+	@echo "$(GREEN)🚀 Starting full demo stack...$(NC)"
+	@echo "$(BLUE)📡 Ensuring shared_db_network exists...$(NC)"
+	@docker network inspect shared_db_network >/dev/null 2>&1 || docker network create shared_db_network
+	COMPOSE_PROFILES=cloudpub,demo-db docker-compose up -d app mysql-test postgres-test cloudpub
+	@echo "$(GREEN)✅ Demo stack started$(NC)"
 
 stop: ## Stop application
 	@echo "$(RED)🛑 Stopping application...$(NC)"
@@ -45,6 +73,18 @@ restart: ## Restart application with rebuild
 logs: ## Show application logs
 	@echo "$(BLUE)📋 Showing application logs...$(NC)"
 	docker-compose logs -f app
+
+logs-cloudpub: ## Show CloudPub logs
+	@echo "$(BLUE)📋 Showing CloudPub logs...$(NC)"
+	COMPOSE_PROFILES=cloudpub docker-compose logs -f cloudpub
+
+logs-mysql-test: ## Show demo MySQL logs
+	@echo "$(BLUE)📋 Showing demo MySQL logs...$(NC)"
+	COMPOSE_PROFILES=demo-db docker-compose logs -f mysql-test
+
+logs-postgres-test: ## Show demo PostgreSQL logs
+	@echo "$(BLUE)📋 Showing demo PostgreSQL logs...$(NC)"
+	COMPOSE_PROFILES=demo-db docker-compose logs -f postgres-test
 
 status: ## Show containers status
 	@echo "$(BLUE)📊 Container status:$(NC)"
