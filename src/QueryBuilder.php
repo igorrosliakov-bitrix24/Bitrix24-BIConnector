@@ -26,9 +26,16 @@ class QueryBuilder
 
     /**
      * Build and execute SQL query with filters, select fields and limit
+     *
+     * @param array<string, array{code: string, name: string, originalName: string, type: string}> $fieldMappings
      */
-    public function buildAndExecuteQuery(string $tableName, array $select, array $filter, int $limit): array
-    {
+    public function buildAndExecuteQuery(
+        string $tableName,
+        array $select,
+        array $filter,
+        int $limit,
+        array $fieldMappings = []
+    ): array {
         $this->logger->debug('QueryBuilder.buildAndExecuteQuery.start', [
             'class' => self::class,
             'method' => 'buildAndExecuteQuery',
@@ -40,16 +47,21 @@ class QueryBuilder
 
         $queryBuilder = $this->connection->createQueryBuilder();
 
-        // Select fields
         if (empty($select)) {
-            $queryBuilder->select('*');
+            $selectExpressions = $this->buildSelectExpressions([], $fieldMappings);
+
+            if ($selectExpressions === ['*']) {
+                $queryBuilder->select('*');
+            } else {
+                $queryBuilder->select(...$selectExpressions);
+            }
+
             $this->logger->info('QueryBuilder.buildAndExecuteQuery.selectAll', [
                 'class' => self::class,
                 'method' => 'buildAndExecuteQuery'
             ]);
         } else {
-            $quotedFields = array_map([$this, 'quoteIdentifier'], $select);
-            $queryBuilder->select(...$quotedFields);
+            $queryBuilder->select(...$this->buildSelectExpressions($select, $fieldMappings));
             $this->logger->info('QueryBuilder.buildAndExecuteQuery.selectFields', [
                 'class' => self::class,
                 'method' => 'buildAndExecuteQuery',
@@ -57,13 +69,9 @@ class QueryBuilder
             ]);
         }
 
-        // From table
         $queryBuilder->from($this->quoteIdentifier($tableName));
+        $this->applyFilters($queryBuilder, $filter, $fieldMappings);
 
-        // Apply filters
-        $this->applyFilters($queryBuilder, $filter);
-
-        // Apply limit
         if ($limit > 0) {
             $queryBuilder->setMaxResults($limit);
         }
@@ -81,7 +89,6 @@ class QueryBuilder
         $result = $queryBuilder->executeQuery();
         $rows = $result->fetchAllAssociative();
 
-        // Format data according to Bitrix24 BI Connector format
         $formattedData = $this->formatDataForBitrix($rows, $select);
 
         $this->logger->info('QueryBuilder.buildAndExecuteQuery.success', [
@@ -94,9 +101,9 @@ class QueryBuilder
     }
 
     /**
-     * Apply filters to query builder
+     * @param array<string, array{code: string, name: string, originalName: string, type: string}> $fieldMappings
      */
-    private function applyFilters(DBALQueryBuilder $queryBuilder, array $filter): void
+    private function applyFilters(DBALQueryBuilder $queryBuilder, array $filter, array $fieldMappings = []): void
     {
         $this->logger->debug('QueryBuilder.applyFilters.start', [
             'class' => self::class,
@@ -109,7 +116,7 @@ class QueryBuilder
         }
 
         foreach ($filter as $field => $condition) {
-            $this->applyFieldFilter($queryBuilder, $field, $condition);
+            $this->applyFieldFilter($queryBuilder, $field, $condition, $fieldMappings);
         }
 
         $this->logger->info('QueryBuilder.applyFilters.applied', [
@@ -120,10 +127,14 @@ class QueryBuilder
     }
 
     /**
-     * Apply filter for a specific field
+     * @param array<string, array{code: string, name: string, originalName: string, type: string}> $fieldMappings
      */
-    private function applyFieldFilter(DBALQueryBuilder $queryBuilder, string $field, mixed $condition): void
-    {
+    private function applyFieldFilter(
+        DBALQueryBuilder $queryBuilder,
+        string $field,
+        mixed $condition,
+        array $fieldMappings = []
+    ): void {
         $this->logger->debug('QueryBuilder.applyFieldFilter.start', [
             'class' => self::class,
             'method' => 'applyFieldFilter',
@@ -131,8 +142,9 @@ class QueryBuilder
             'condition' => $condition
         ]);
 
-        $quotedField = $this->quoteIdentifier($field);
-        $paramName = 'filter_' . $field;
+        $realField = $this->resolveFieldName($field, $fieldMappings);
+        $quotedField = $this->quoteIdentifier($realField);
+        $paramName = $this->buildParameterName($field);
 
         if (is_array($condition)) {
             // Handle complex conditions
@@ -245,6 +257,69 @@ class QueryBuilder
             'method' => 'applyFieldFilter',
             'field' => $field
         ]);
+    }
+
+    /**
+     * @param array<string, array{code: string, name: string, originalName: string, type: string}> $fieldMappings
+     *
+     * @return array<int, string>
+     */
+    private function buildSelectExpressions(array $select, array $fieldMappings): array
+    {
+        if (empty($select) && empty($fieldMappings)) {
+            return ['*'];
+        }
+
+        $requestedFields = !empty($select) ? $select : array_keys($fieldMappings);
+        $selectExpressions = [];
+
+        foreach ($requestedFields as $requestedField) {
+            $realField = $this->resolveFieldName($requestedField, $fieldMappings);
+            $expression = $this->quoteIdentifier($realField);
+
+            if ($requestedField !== $realField) {
+                $expression .= ' AS ' . $this->quoteIdentifier($requestedField);
+            }
+
+            $selectExpressions[] = $expression;
+        }
+
+        return $selectExpressions;
+    }
+
+    /**
+     * @param array<string, array{code: string, name: string, originalName: string, type: string}> $fieldMappings
+     */
+    private function resolveFieldName(string $field, array $fieldMappings): string
+    {
+        if (empty($fieldMappings)) {
+            return $field;
+        }
+
+        if (isset($fieldMappings[$field])) {
+            return $fieldMappings[$field]['originalName'];
+        }
+
+        foreach ($fieldMappings as $fieldMapping) {
+            if ($fieldMapping['originalName'] === $field) {
+                return $fieldMapping['originalName'];
+            }
+        }
+
+        throw new \InvalidArgumentException('Unknown field requested: ' . $field);
+    }
+
+    private function buildParameterName(string $field): string
+    {
+        $sanitizedField = strtoupper($field);
+        $sanitizedField = (string)preg_replace('/[^A-Z0-9_]+/', '_', $sanitizedField);
+        $sanitizedField = trim($sanitizedField, '_');
+
+        if ($sanitizedField === '') {
+            $sanitizedField = 'FIELD';
+        }
+
+        return 'filter_' . $sanitizedField . '_' . substr(md5($field), 0, 8);
     }
 
     /**

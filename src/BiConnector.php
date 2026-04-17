@@ -11,13 +11,16 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Cache\Adapter\FilesystemAdapter;
 use Symfony\Component\HttpFoundation\Response;
 
-class BiConnector
+class BiConnector implements ConnectorEndpointInterface
 {
+    private const FIELD_MAPPING_CACHE_VERSION = 'v1';
+
     private array $connectionParams;
     private string $connectionType;
     private LoggerInterface $logger;
     private ?Connection $connection = null;
     private FilesystemAdapter $cache;
+    private FieldNameMapper $fieldNameMapper;
 
     public function __construct(array $connectionParams, string $connectionType, LoggerInterface $logger)
     {
@@ -30,6 +33,7 @@ class BiConnector
         $this->initializeCacheDirectory($cacheDir);
 
         $this->cache = new FilesystemAdapter('biconnector', 0, $cacheDir);
+        $this->fieldNameMapper = new FieldNameMapper();
 
         $this->logger->debug('BiConnector.__construct', [
             'class' => self::class,
@@ -194,8 +198,7 @@ class BiConnector
                     'cacheKey' => $cacheKey
                 ]);
             } else {
-                $connection = $this->getConnection();
-                $fields = $this->fetchTableFields($connection, $tableName);
+                $fields = $this->getTableDescriptionFields($tableName);
 
                 // Cache for configured time
                 $ttl = (int)($_ENV['CACHE_TTL_TABLE_DESCRIPTION'] ?? 1800);
@@ -267,8 +270,9 @@ class BiConnector
         try {
             $connection = $this->getConnection();
             $queryBuilder = new QueryBuilder($connection, $this->logger);
+            $fieldMappings = $this->getFieldMappings($tableName);
 
-            $data = $queryBuilder->buildAndExecuteQuery($tableName, $select, $filter, $limit);
+            $data = $queryBuilder->buildAndExecuteQuery($tableName, $select, $filter, $limit, $fieldMappings);
 
             $this->logger->info('BiConnector.getData.fromDatabase', [
                 'class' => self::class,
@@ -470,7 +474,7 @@ class BiConnector
         ]);
 
         if ($this->connectionType === 'mysql') {
-            $sql = "DESCRIBE `{$tableName}`";
+            $sql = 'DESCRIBE ' . $connection->quoteIdentifier($tableName);
         } else { // PostgreSQL
             $sql = "SELECT column_name, data_type, is_nullable 
                    FROM information_schema.columns 
@@ -485,24 +489,23 @@ class BiConnector
         }
 
         $result = $stmt->executeQuery();
-        $fields = [];
+        $fieldDefinitions = [];
 
         while ($row = $result->fetchAssociative()) {
             if ($this->connectionType === 'mysql') {
-                $fields[] = [
-                    'code' => $row['Field'],
-                    'name' => $row['Field'],
+                $fieldDefinitions[] = [
+                    'originalName' => (string)$row['Field'],
                     'type' => $this->mapMySQLTypeToBitrix($row['Type'])
                 ];
             } else { // PostgreSQL
-                $fieldName = strtoupper((string)$row['column_name']);
-                $fields[] = [
-                    'code' => $fieldName,
-                    'name' => $fieldName,
+                $fieldDefinitions[] = [
+                    'originalName' => (string)$row['column_name'],
                     'type' => $this->mapPostgreSQLTypeToBitrix($row['data_type'])
                 ];
             }
         }
+
+        $fields = array_values($this->fieldNameMapper->buildMappings($fieldDefinitions));
 
         $this->logger->info('BiConnector.fetchTableFields.success', [
             'class' => self::class,
@@ -512,6 +515,57 @@ class BiConnector
         ]);
 
         return $fields;
+    }
+
+    /**
+     * @return array<string, array{code: string, name: string, originalName: string, type: string}>
+     */
+    private function getFieldMappings(string $tableName): array
+    {
+        $cacheKey = 'field_map_' . self::FIELD_MAPPING_CACHE_VERSION . '_' . md5(
+            json_encode($this->connectionParams) . $this->connectionType . $tableName
+        );
+        $cacheItem = $this->cache->getItem($cacheKey);
+
+        if ($cacheItem->isHit()) {
+            $fieldMappings = $cacheItem->get();
+
+            if (is_array($fieldMappings)) {
+                return $fieldMappings;
+            }
+        }
+
+        $connection = $this->getConnection();
+        $fields = $this->fetchTableFields($connection, $tableName);
+        $fieldMappings = [];
+
+        foreach ($fields as $field) {
+            $fieldMappings[$field['code']] = $field;
+        }
+
+        $ttl = (int)($_ENV['CACHE_TTL_TABLE_DESCRIPTION'] ?? 1800);
+        $cacheItem->set($fieldMappings);
+        $cacheItem->expiresAfter($ttl);
+        $this->cache->save($cacheItem);
+
+        return $fieldMappings;
+    }
+
+    /**
+     * @return array<int, array{code: string, name: string, type: string}>
+     */
+    private function getTableDescriptionFields(string $tableName): array
+    {
+        return array_values(
+            array_map(
+                static fn(array $fieldMapping): array => [
+                    'code' => $fieldMapping['code'],
+                    'name' => $fieldMapping['name'],
+                    'type' => $fieldMapping['type'],
+                ],
+                $this->getFieldMappings($tableName)
+            )
+        );
     }
 
     /**
