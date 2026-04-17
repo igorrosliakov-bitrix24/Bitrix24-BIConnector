@@ -125,6 +125,28 @@ class BiConnectorTest extends TestCase
         $method->invoke($connector, 'invalid');
     }
 
+    public function testBuildDsnEncodesSpecialCharactersInCredentials(): void
+    {
+        $connectionParams = [
+            'host' => 'db.example.test',
+            'port' => '5432',
+            'database' => 'demo_db',
+            'username' => 'user+name',
+            'password' => 'p@ss:/?#[]'
+        ];
+
+        $connector = new BiConnector($connectionParams, 'postgresql', $this->logger);
+
+        $reflection = new \ReflectionClass($connector);
+        $method = $reflection->getMethod('buildDsn');
+        $method->setAccessible(true);
+
+        $dsn = $method->invoke($connector, 'postgresql');
+
+        $this->assertStringContainsString('postgresql://user%2Bname:p%40ss%3A%2F%3F%23%5B%5D@', $dsn);
+        $this->assertStringContainsString('db.example.test:5432/demo_db', $dsn);
+    }
+
     public function testCacheDirectoryInitialization(): void
     {
         // Create a temporary directory for testing

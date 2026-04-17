@@ -18,6 +18,7 @@ use Bitrix24\SDK\Services\ServiceBuilder;
 use Bitrix24\SDK\Services\ServiceBuilderFactory;
 use Monolog\Handler\RotatingFileHandler;
 use Monolog\Logger;
+use Monolog\LogRecord;
 use Monolog\Processor\MemoryUsageProcessor;
 use Monolog\Processor\UidProcessor;
 use Psr\Log\LoggerInterface;
@@ -33,6 +34,8 @@ class Application
 {
     private const CONFIG_FILE_NAME = '/.env';
     private const LOG_FILE_NAME = '/application.log';
+    private const LOG_REDACTED_VALUE = '[REDACTED]';
+    private const MAX_LOG_STRING_LENGTH = 2000;
 
     /**
      * Processes the installation request from Bitrix24.
@@ -207,7 +210,7 @@ class Application
 
         self::getLog()->info('Application.getExistingConnectors', [
             'httpCode' => $httpCode,
-            'response' => $response
+            'response' => self::formatResponseForLog($response)
         ]);
 
         if ($httpCode === 200 && $response) {
@@ -272,7 +275,7 @@ class Application
         self::getLog()->info('Application.registerConnectorViaAPI', [
             'title' => $connectorData['title'],
             'httpCode' => $httpCode,
-            'response' => $response
+            'response' => self::formatResponseForLog($response)
         ]);
     }
 
@@ -308,7 +311,7 @@ class Application
             'id' => $connectorId,
             'title' => $connectorData['title'],
             'httpCode' => $httpCode,
-            'response' => $response
+            'response' => self::formatResponseForLog($response)
         ]);
     }
 
@@ -373,9 +376,87 @@ class Application
             $logger->pushHandler($rotatingFileHandler);
             $logger->pushProcessor(new MemoryUsageProcessor(true, true));
             $logger->pushProcessor(new UidProcessor());
+            $logger->pushProcessor(
+                static function (LogRecord $record): LogRecord {
+                    return $record->with(
+                        context: self::sanitizeLogData($record->context),
+                        extra: self::sanitizeLogData($record->extra)
+                    );
+                }
+            );
         }
 
         return $logger;
+    }
+
+    /**
+     * Sanitize log data to avoid leaking secrets in logs.
+     */
+    private static function sanitizeLogData(mixed $data, ?string $key = null): mixed
+    {
+        if ($key !== null && self::isSensitiveLogKey($key)) {
+            return self::LOG_REDACTED_VALUE;
+        }
+
+        if (is_array($data)) {
+            $sanitized = [];
+
+            foreach ($data as $itemKey => $itemValue) {
+                $normalizedKey = is_string($itemKey) ? $itemKey : null;
+                $sanitized[$itemKey] = self::sanitizeLogData($itemValue, $normalizedKey);
+            }
+
+            return $sanitized;
+        }
+
+        if (is_string($data) && mb_strlen($data) > self::MAX_LOG_STRING_LENGTH) {
+            return mb_substr($data, 0, self::MAX_LOG_STRING_LENGTH) . '... [truncated]';
+        }
+
+        if (is_object($data)) {
+            return sprintf('[object %s]', $data::class);
+        }
+
+        return $data;
+    }
+
+    /**
+     * Convert external API response into a safer representation for logs.
+     */
+    private static function formatResponseForLog(mixed $response): mixed
+    {
+        if (!is_string($response)) {
+            return self::sanitizeLogData($response);
+        }
+
+        $decodedResponse = json_decode($response, true);
+
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decodedResponse)) {
+            return self::sanitizeLogData($decodedResponse);
+        }
+
+        return self::sanitizeLogData($response);
+    }
+
+    /**
+     * Determine whether a log key contains sensitive data.
+     */
+    private static function isSensitiveLogKey(string $key): bool
+    {
+        $normalizedKey = strtolower($key);
+        $sensitiveFragments = ['password', 'token', 'secret', 'authorization'];
+
+        if (in_array($normalizedKey, ['auth'], true)) {
+            return true;
+        }
+
+        foreach ($sensitiveFragments as $fragment) {
+            if (str_contains($normalizedKey, $fragment)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

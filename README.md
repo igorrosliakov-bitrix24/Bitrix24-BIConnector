@@ -8,6 +8,7 @@ A serverless application for Bitrix24 that extends the capabilities of the built
 - **Connection Management**: Automatic connection validation and availability checks
 - **Dynamic Table Discovery**: Search and retrieve table lists from external databases
 - **Field Structure Analysis**: Get complete table schema information with data types
+- **Field Name Normalization**: Automatically map friendly DB column names like `Created By` to Bitrix-safe codes like `CREATED_BY`
 - **Advanced Data Export**: Support for filtering, sorting, and pagination
 - **Performance Optimization**: Intelligent caching for table lists and structure data
 - **Comprehensive Logging**: Detailed operation logging with configurable levels
@@ -24,13 +25,18 @@ When creating datasets, **table names must follow strict naming conventions**:
 - ❌ Invalid: `Users`, `2024_data`, `order-items`, `données`
 
 ### Field Names  
-Database table fields must adhere to the following rules:
+Bitrix24 expects field codes in uppercase snake case. This application now normalizes external database column names automatically when possible:
+- `Created By` → `CREATED_BY`
+- `City / Region` → `CITY_REGION`
+- `opened_at` → `OPENED_AT`
+
+For reference, Bitrix-friendly field codes follow these rules:
 - **Must start with a letter** (A-Z)
 - **Only uppercase Latin letters** (A-Z), numbers (0-9), and underscores (_) are allowed
 - Examples: `USER_ID`, `CREATED_AT`, `ORDER_TOTAL_2024`
 - ❌ Invalid: `user_id`, `created-at`, `2024_total`, `données_client`
 
-> ⚠️ **Critical**: Failure to follow these naming conventions will result in dataset creation errors and connection failures.
+> ℹ️ **Note**: the connector keeps an internal mapping between normalized Bitrix field codes and the real DB column names, so Bitrix24 can request `CREATED_BY` while the database still stores `Created By`.
 
 ## Installation
 
@@ -120,6 +126,7 @@ TEST_MYSQL_PASSWORD=test_pass
 
 Seeded table:
 - `users`
+- `friendly_columns`
 
 ### Local Demo PostgreSQL Database
 
@@ -143,6 +150,7 @@ TEST_POSTGRES_PASSWORD=test_pass
 
 Seeded table:
 - `offices`
+- `friendly_columns`
 
 ## Configuration
 

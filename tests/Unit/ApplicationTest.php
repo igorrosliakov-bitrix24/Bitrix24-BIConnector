@@ -58,4 +58,49 @@ class ApplicationTest extends TestCase
         $this->assertEquals(\Monolog\Level::Error, $method->invoke(null, 'ERROR'));
         $this->assertEquals(\Monolog\Level::Debug, $method->invoke(null, 'UNKNOWN')); // Should default to DEBUG
     }
+
+    public function testSanitizeLogDataRedactsSensitiveNestedValues(): void
+    {
+        $reflection = new \ReflectionClass(Application::class);
+        $method = $reflection->getMethod('sanitizeLogData');
+        $method->setAccessible(true);
+
+        $sanitized = $method->invoke(null, [
+            'connection' => [
+                'host' => 'db.internal',
+                'password' => 'super-secret'
+            ],
+            'auth' => [
+                'access_token' => 'token-value'
+            ],
+            'message' => 'safe'
+        ]);
+
+        $this->assertSame('db.internal', $sanitized['connection']['host']);
+        $this->assertSame('[REDACTED]', $sanitized['connection']['password']);
+        $this->assertSame('[REDACTED]', $sanitized['auth']);
+        $this->assertSame('safe', $sanitized['message']);
+    }
+
+    public function testFormatResponseForLogSanitizesJsonPayload(): void
+    {
+        $reflection = new \ReflectionClass(Application::class);
+        $method = $reflection->getMethod('formatResponseForLog');
+        $method->setAccessible(true);
+
+        $formatted = $method->invoke(
+            null,
+            json_encode([
+                'result' => 'ok',
+                'access_token' => 'secret-token',
+                'nested' => [
+                    'client_secret' => 'secret-value'
+                ]
+            ])
+        );
+
+        $this->assertSame('ok', $formatted['result']);
+        $this->assertSame('[REDACTED]', $formatted['access_token']);
+        $this->assertSame('[REDACTED]', $formatted['nested']['client_secret']);
+    }
 }
